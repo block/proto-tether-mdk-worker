@@ -12,7 +12,7 @@ const { createServer } = require('../../mock/server')
 const MDK_REPO = path.resolve(process.env.MDK_REPO || '/tmp/mdk-latest')
 process.env.MDK_REPO = MDK_REPO
 const { startProtoWorker } = require('../../host')
-const { createKernel } = require(path.join(MDK_REPO, 'backend/core/kernel'))
+const { createKernel, KernelManager } = require(path.join(MDK_REPO, 'backend/core/kernel'))
 const { createRawMdkClient } = require(path.join(MDK_REPO, 'backend/core/client'))
 const requireFromRuntime = createRequire(path.join(MDK_REPO, 'backend/core/mdk-worker/package.json'))
 const DHT = requireFromRuntime('hyperdht')
@@ -26,15 +26,20 @@ test('Kernel registers Proto and routes SDK telemetry and command results over a
   t.teardown(() => mock.close(), { order: 10 })
   const address = await mock.ready
   const seed = randomBytes(32)
+  const operatorKey = DHT.keyPair(seed).publicKey
+  const supportsAllowKey = typeof KernelManager.prototype.allowKey === 'function'
   const kernel = createKernel({
     root,
     db: path.join(root, 'kernel-db'),
-    listeners: { hrpc: { bootstrap: testnet.bootstrap, whitelist: [DHT.keyPair(seed).publicKey.toString('hex')] } },
+    listeners: { hrpc: { bootstrap: testnet.bootstrap } },
+    // Older kernels require the startup whitelist. MDK 0.15+ rejects that option.
+    auth: supportsAllowKey ? undefined : { whitelist: [operatorKey.toString('hex')] },
     discovery: { mode: 'local', dir: path.join(root, 'worker-keys') },
     cadences: { telemetryPullMs: 60000, healthPingMs: 60000, statePullMs: 60000 }
   })
   t.teardown(() => kernel.stop(), { order: -10 })
   await kernel.init()
+  if (supportsAllowKey) kernel.allowKey(operatorKey)
   await kernel.start()
   const auth = await configureKernelAuth(kernel)
   const worker = await startProtoWorker({
@@ -107,10 +112,10 @@ test('Kernel registers Proto and routes SDK telemetry and command results over a
   t.alike(dispatched, ['setLED', 'setNetwork'])
   t.is(mock.state.writeAttempts['/api/v1/network'], undefined, 'worker validation prevents a network write')
 
-  if (typeof kernel.allowKey === 'function') {
+  if (supportsAllowKey) {
     const readerSeed = randomBytes(32)
-    // MDK 0.12 enforces these transport roles; 0.13+ uses the reader's RBAC grant.
-    kernel.allowKey(DHT.keyPair(readerSeed).publicKey, ['read'])
+    // MDK 0.12 enforces transport roles. Token-based kernels use the reader's RBAC grant.
+    kernel.allowKey(DHT.keyPair(readerSeed).publicKey, auth.reader ? undefined : ['read'])
     const reader = createRawMdkClient({ credential: auth.reader, hrpc: { key: kernel.getPublicKey(), seed: readerSeed, bootstrap: testnet.bootstrap } })
     t.teardown(() => reader.close(), { order: -20 })
     await reader.connect()
