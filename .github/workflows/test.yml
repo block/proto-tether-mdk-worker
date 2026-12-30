@@ -46,7 +46,7 @@ jobs:
       # Scheduled and manual runs execute MDK main with write access to the
       # default-branch cache, so no job may restore a cache it could poison.
       - name: Set up Node.js
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: proto-tether-mdk-worker/.nvmrc
           registry-url: https://registry.npmjs.org
